@@ -29,7 +29,7 @@ const STATUS_CSS = `
 .hg-ok { color: #16a34a; }
 .hg-err { color: #dc2626; }
 .hg-muted { opacity: .6; }
-.hg-warns { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); padding-top: 8px; margin-top: 4px; font-size: 13px; }
+.hg-warns { margin-top: 4px; font-size: 13px; }
 .hg-warns p { margin: 2px 0; }
 .hg-warns:empty { display: none; }
 `;
@@ -149,9 +149,9 @@ return view.extend({
 			if (st.cgroup2_ok === false)
 				warnings.push(_('cgroup v2 is not mounted at /sys/fs/cgroup.'));
 			if (st.geo_ready === false)
-				warnings.push(_('Geo data (geoip.dat / geosite.dat) is not downloaded yet. Click "Download data" below, or optionally install v2ray-geoip and v2ray-geosite.'));
+				warnings.push(_('Geo data is not downloaded yet. Click "Download data" below.'));
 
-			dom.content(warnEl, warnings.map(msg => E('p', {}, [ E('strong', {}, _('Note: ')), msg ])));
+			dom.content(warnEl, warnings.map(msg => E('p', {}, msg)));
 		};
 
 		const syncStatus = () => L.resolveDefault(getStatus(), null).then(st => renderStatus(st?.ok ? st : null));

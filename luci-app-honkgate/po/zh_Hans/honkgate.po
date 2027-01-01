@@ -66,9 +66,6 @@ msgstr "未下载"
 msgid "Download data"
 msgstr "下载数据"
 
-msgid "Note: "
-msgstr "提示："
-
 msgid "honk-core version"
 msgstr "honk-core 版本"
 
@@ -90,8 +87,8 @@ msgstr "缺少内核 BTF（/sys/kernel/btf/vmlinux 或 /usr/lib/debug/boot/vmlin
 msgid "cgroup v2 is not mounted at /sys/fs/cgroup."
 msgstr "/sys/fs/cgroup 未挂载 cgroup v2。"
 
-msgid "Geo data (geoip.dat / geosite.dat) is not downloaded yet. Click \"Download data\" below, or optionally install v2ray-geoip and v2ray-geosite."
-msgstr "尚未下载 Geo 数据（geoip.dat / geosite.dat），请点击下方「下载数据」（或可选安装 v2ray-geoip 与 v2ray-geosite）。"
+msgid "Geo data is not downloaded yet. Click \"Download data\" below."
+msgstr "尚未下载 Geo 数据，请点击下方「下载数据」。"
 
 msgid "Proxy switch"
 msgstr "代理开关"

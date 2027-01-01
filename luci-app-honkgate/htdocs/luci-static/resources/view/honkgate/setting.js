@@ -28,8 +28,9 @@ const STATUS_CSS = `
 .hg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: currentColor; }
 .hg-ok { color: #16a34a; }
 .hg-err { color: #dc2626; }
-.hg-warn { color: #d97706; }
 .hg-muted { opacity: .6; }
+.hg-warns { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); padding-top: 8px; margin-top: 4px; font-size: 13px; }
+.hg-warns p { margin: 2px 0; }
 .hg-warns:empty { display: none; }
 `;
 
@@ -87,16 +88,21 @@ return view.extend({
 		const barPanelEl = E('div', { 'class': 'v' }, '—');
 		const barGeoEl = E('div', { 'class': 'v' }, '—');
 		const barVerEl = E('div', { 'class': 'v' }, verRes?.ok ? shortVersion(verRes.version) : _('Unknown'));
-		const warnEl = E('div', { 'class': 'alert-message warning hg-warns' });
+		const warnEl = E('div', { 'class': 'hg-warns' });
 		let geoUpdating = false;
 		let geoUpdateBtn = null;
 		let geoStateEl = null;
 		let geoStateContent = '—';
+		let geoBtnText = _('Update data');
 
-		const setGeoState = (content) => {
+		const setGeoState = (content, btnText) => {
 			geoStateContent = content;
+			if (btnText)
+				geoBtnText = btnText;
 			if (geoStateEl)
 				dom.content(geoStateEl, content);
+			if (geoUpdateBtn)
+				geoUpdateBtn.textContent = geoBtnText;
 		};
 
 		const badge = (cls, text, dot = true) => E('span', { 'class': cls },
@@ -112,7 +118,7 @@ return view.extend({
 				dom.content(barStateEl, badge('hg-muted', _('Unknown')));
 				dom.content(barPanelEl, '—');
 				dom.content(barGeoEl, '—');
-				setGeoState('—');
+				setGeoState('—', _('Update data'));
 				dom.content(warnEl, '');
 				return;
 			}
@@ -123,10 +129,10 @@ return view.extend({
 				const geoFullTime = st.geo_mtime ? formatMtime(st.geo_mtime) : '';
 				const geoSrc = st.geo_source === 'data' ? _('Cached') : _('Installed');
 				dom.content(barGeoEl, geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime.slice(5)) : geoSrc);
-				setGeoState(geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime) : geoSrc);
+				setGeoState(geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime) : geoSrc, _('Update data'));
 			} else {
-				dom.content(barGeoEl, badge('hg-warn', _('Missing')));
-				setGeoState(badge('hg-warn', _('Missing'), false));
+				dom.content(barGeoEl, badge('hg-err', _('Not downloaded'), false));
+				setGeoState(badge('hg-err', _('Not downloaded'), false), _('Download data'));
 			}
 
 			const warnings = [];
@@ -143,9 +149,9 @@ return view.extend({
 			if (st.cgroup2_ok === false)
 				warnings.push(_('cgroup v2 is not mounted at /sys/fs/cgroup.'));
 			if (st.geo_ready === false)
-				warnings.push(_('geoip.dat / geosite.dat not found. Install v2ray-geoip and v2ray-geosite, or click "Update data" below.'));
+				warnings.push(_('Geo data (geoip.dat / geosite.dat) is not downloaded yet. Click "Download data" below, or optionally install v2ray-geoip and v2ray-geosite.'));
 
-			dom.content(warnEl, warnings.map(msg => E('p', {}, msg)));
+			dom.content(warnEl, warnings.map(msg => E('p', {}, [ E('strong', {}, _('Note: ')), msg ])));
 		};
 
 		const syncStatus = () => L.resolveDefault(getStatus(), null).then(st => renderStatus(st?.ok ? st : null));
@@ -179,7 +185,7 @@ return view.extend({
 							geoUpdateBtn.disabled = false;
 					}
 				})
-			}, _('Update data'));
+			}, geoBtnText);
 			geoStateEl = E('span', {});
 			dom.content(geoStateEl, geoStateContent);
 			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ geoUpdateBtn, geoStateEl ]);

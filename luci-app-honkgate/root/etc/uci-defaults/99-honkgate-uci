@@ -12,6 +12,9 @@ uci -q get honkgate.config.panel_secret >/dev/null || uci -q set honkgate.config
 uci -q get honkgate.config.acl_mode >/dev/null || uci -q set honkgate.config.acl_mode='all'
 
 uci -q commit honkgate
+if [ -f /etc/init.d/honkgate.apk-new ]; then
+	mv -f /etc/init.d/honkgate.apk-new /etc/init.d/honkgate && chmod 0755 /etc/init.d/honkgate
+fi
 /etc/init.d/honkgate enable 2>/dev/null
 
 exit 0

@@ -1,0 +1,214 @@
+name: Build honk-core APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'OpenWrt target/subtarget to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - x86/64
+          - mediatek/filogic
+      mode:
+        description: 'Package upstream clash-api musl release binary (fast) or compile from source'
+        required: true
+        default: 'prebuilt'
+        type: choice
+        options:
+          - prebuilt
+          - source
+      honk_repo:
+        description: 'GitHub repo (owner/repo) for source builds (defaults to daeuniverse/honk)'
+        required: false
+        default: 'daeuniverse/honk'
+        type: string
+      honk_ref:
+        description: 'Optional branch or tag to checkout in source mode (defaults to honk_tag)'
+        required: false
+        type: string
+      honk_tag:
+        description: 'Version tag (defaults to HONK_GIT_TAG in honk-core/Makefile)'
+        required: false
+        type: string
+      release_tag:
+        description: 'GitHub Release tag to upload to'
+        required: false
+        default: 'honk-openwrt'
+        type: string
+      publish_release:
+        description: 'Upload built APK to GitHub Release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  OPENWRT_VERSION: '25.12.7'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.target == 'x86/64' && '[{"target":"x86/64","arch":"x86_64","rust_target":"x86_64-unknown-linux-musl"}]' || inputs.target == 'mediatek/filogic' && '[{"target":"mediatek/filogic","arch":"aarch64_cortex-a53","rust_target":"aarch64-unknown-linux-musl"}]' || '[{"target":"x86/64","arch":"x86_64","rust_target":"x86_64-unknown-linux-musl"},{"target":"mediatek/filogic","arch":"aarch64_cortex-a53","rust_target":"aarch64-unknown-linux-musl"}]') }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve package and target metadata
+        id: meta
+        env:
+          INPUT_HONK_REPO: ${{ inputs.honk_repo }}
+          INPUT_HONK_REF: ${{ inputs.honk_ref }}
+          INPUT_HONK_TAG: ${{ inputs.honk_tag }}
+        run: |
+          default_tag=$(sed -n 's/^HONK_GIT_TAG:=.*,\([^)]*\))/\1/p' honk-core/Makefile)
+          repo="${INPUT_HONK_REPO:-daeuniverse/honk}"
+          tag="${INPUT_HONK_TAG:-$default_tag}"
+          ref="${INPUT_HONK_REF:-$tag}"
+          [ -n "$tag" ] || { echo "HONK_GIT_TAG not found in honk-core/Makefile" >&2; exit 1; }
+          # Convert v0.1.0-beta.8 -> 0.1.0_beta8 (OpenWrt apk pre-release format)
+          pkg_ver=$(printf '%s' "$tag" | sed -E 's/^v//; s/-beta\./_beta/; s/-rc\./_rc/; s/-alpha\./_alpha/; s/-/_/g')
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${pkg_ver}" >> "$GITHUB_OUTPUT"
+          echo "target=${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+          echo "arch=${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+          echo "rust_target=${{ matrix.rust_target }}" >> "$GITHUB_OUTPUT"
+          echo "asset=honk-core-${pkg_ver}-${{ matrix.arch }}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Install host prerequisites
+        run: |
+          sudo apt-get update -qq
+          pkgs="zstd gawk file git rsync unzip"
+          if [ "${{ inputs.mode }}" = "source" ]; then
+            pkgs="$pkgs clang cmake ninja-build pkg-config libclang-dev"
+          fi
+          sudo apt-get install -y --no-install-recommends $pkgs
+
+      - name: Download and verify upstream clash-api binary (prebuilt mode)
+        if: ${{ inputs.mode == 'prebuilt' }}
+        id: prebuilt
+        run: |
+          tag="${{ steps.meta.outputs.tag }}"
+          tarball="honk-core-${tag}-${{ matrix.rust_target }}-clash-api.tar.gz"
+          base_url="https://github.com/${{ steps.meta.outputs.repo }}/releases/download/${tag}"
+          mkdir -p /tmp/honk-prebuilt
+          cd /tmp/honk-prebuilt
+          curl -fsSLO "${base_url}/SHA256SUMS"
+          curl -fsSLO "${base_url}/${tarball}"
+          grep -F " ${tarball}" SHA256SUMS | sha256sum -c -
+          tar -xzf "${tarball}"
+          bin_path=$(find /tmp/honk-prebuilt -type f -name 'honk-core' | head -n 1)
+          [ -n "$bin_path" ] || { echo "honk-core binary not found inside ${tarball}" >&2; exit 1; }
+          chmod 0755 "$bin_path"
+          file "$bin_path"
+          echo "bin=${bin_path}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Rust toolchains and checkout source (source mode)
+        if: ${{ inputs.mode == 'source' }}
+        run: |
+          git clone --depth 1 --branch "${{ steps.meta.outputs.ref }}" \
+            "https://github.com/${{ steps.meta.outputs.repo }}.git" honk-core/src
+          stable_tc=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' honk-core/src/rust-toolchain.toml)
+          nightly_tc=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' honk-core/src/crates/honk-ebpf/rust-toolchain.toml)
+          rustup toolchain install "${stable_tc}" --target "${{ matrix.rust_target }}" --profile minimal
+          rustup toolchain install "${nightly_tc}" --component rust-src --component llvm-tools --profile minimal
+          if [ -f honk-core/src/.github/ci/pins.env ]; then
+            . honk-core/src/.github/ci/pins.env
+            mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
+              "https://github.com/aya-rs/bpf-linker/releases/download/v${BPF_LINKER_VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+            echo "${BPF_LINKER_SHA256}  $RUNNER_TEMP/bpf-linker.tar.zst" | sha256sum -c -
+            zstd -dc "$RUNNER_TEMP/bpf-linker.tar.zst" | tar -xf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          else
+            cargo +"${nightly_tc}" install --locked bpf-linker
+          fi
+          bpf-linker --version
+
+      - name: Download and verify OpenWrt SDK
+        id: sdk
+        run: |
+          base_url="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${{ matrix.target }}"
+          mkdir -p /tmp/openwrt-sdk
+          cd /tmp/openwrt-sdk
+          curl -fsSLO "${base_url}/sha256sums"
+          sdk_tar=$(awk '/openwrt-sdk-.*\.tar\.zst$/ { sub(/^\*/, "", $2); print $2; exit }' sha256sums)
+          [ -n "$sdk_tar" ] || { echo "SDK tarball not found in sha256sums" >&2; exit 1; }
+          curl -fsSLO "${base_url}/${sdk_tar}"
+          grep -F "${sdk_tar}" sha256sums | sha256sum -c -
+          tar --zstd -xf "$sdk_tar"
+          sdk_dir="/tmp/openwrt-sdk/${sdk_tar%.tar.zst}"
+          echo "dir=${sdk_dir}" >> "$GITHUB_OUTPUT"
+
+      - name: Build honk-core APK
+        run: |
+          cd "${{ steps.sdk.outputs.dir }}"
+          ln -sfn "${GITHUB_WORKSPACE}/honk-core" package/honk-core
+          make defconfig
+
+          # Populate staging_dir/target-*/pkginfo/{libc,libgcc,libstdcpp}.provides so
+          # CheckDependencies resolves runtime shared libraries without building kmods.
+          make package/toolchain/compile -j"$(nproc)" V=s
+
+          make -r -C package/honk-core TOPDIR="$PWD" \
+            HONK_VERSION="${{ steps.meta.outputs.version }}" \
+            HONK_GIT_REPO="${{ steps.meta.outputs.repo }}" \
+            HONK_GIT_TAG="${{ steps.meta.outputs.tag }}" \
+            HONK_PREBUILT_BIN="${{ steps.prebuilt.outputs.bin }}" \
+            CONFIG_PACKAGE_honk-core=m \
+            compile V=s
+
+          apk_src=$(find bin -type f -name "honk-core-${{ steps.meta.outputs.version }}*.apk" | head -n 1)
+          [ -n "$apk_src" ] || { echo "Built honk-core APK not found under bin/" >&2; find bin -type f -name '*.apk'; exit 1; }
+          echo "Found built APK: $apk_src"
+          staging_dir/host/bin/apk adbdump "$apk_src" | head -n 45
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          cp -v "$apk_src" "${GITHUB_WORKSPACE}/dist/${{ steps.meta.outputs.asset }}"
+          cd "${GITHUB_WORKSPACE}/dist"
+          sha256sum "${{ steps.meta.outputs.asset }}" | tee "${{ steps.meta.outputs.asset }}.sha256"
+          ls -lh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: honk-core-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.arch }}
+          path: dist/*
+
+  publish:
+    needs: build
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          shopt -s nullglob
+          release_tag="${INPUT_RELEASE_TAG:-honk-openwrt}"
+          assets=(dist/*.apk dist/*.sha256)
+          [ "${#assets[@]}" -gt 0 ] || { echo "No built artifacts found in dist/" >&2; exit 1; }
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release upload "$release_tag" "${assets[@]}" --clobber
+          else
+            gh release create "$release_tag" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "honk-core · OpenWrt" \
+              --notes "Prebuilt honk-core (clash-api + eBPF) packages for OpenWrt ${OPENWRT_VERSION}."
+          fi

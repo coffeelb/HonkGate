@@ -1,0 +1,29 @@
+{
+  "luci-app-honkgate": {
+    "description": "Manage the HonkGate service and its DAE configuration",
+    "read": {
+      "ubus": {
+        "honkgate": [ "status", "version", "read_config", "connection_check" ],
+        "luci-rpc": [ "getHostHints", "getNetworkDevices" ],
+        "network.interface": [ "dump" ]
+      },
+      "uci": [ "honkgate" ]
+    },
+    "write": {
+      "ubus": {
+        "honkgate": [ "service_action", "check_config", "save_config", "check_nodes", "set_log_level", "update_geo" ]
+      },
+      "uci": [ "honkgate" ]
+    }
+  },
+  "luci-app-honkgate-log": {
+    "description": "Read the HonkGate log",
+    "read": {
+      "cgi-io": [ "download" ],
+      "file": {
+        "/var/log/honkgate/honkgate.log": [ "read" ],
+        "/var/log/honkgate/honk.log": [ "read" ]
+      }
+    }
+  }
+}

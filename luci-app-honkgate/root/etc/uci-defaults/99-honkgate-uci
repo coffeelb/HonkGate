@@ -1,0 +1,17 @@
+#!/bin/sh
+
+uci -q get honkgate.config >/dev/null || uci -q set honkgate.config=honkgate
+uci -q get honkgate.config.enabled >/dev/null || uci -q set honkgate.config.enabled='0'
+uci -q get honkgate.config.log_level >/dev/null || uci -q set honkgate.config.log_level='info'
+uci -q get honkgate.config.wan_interface >/dev/null || uci -q set honkgate.config.wan_interface='auto'
+uci -q get honkgate.config.dial_mode >/dev/null || uci -q set honkgate.config.dial_mode='domain++'
+uci -q delete honkgate.config.quic_reject
+uci -q get honkgate.config.panel_enabled >/dev/null || uci -q set honkgate.config.panel_enabled='0'
+uci -q get honkgate.config.panel_port >/dev/null || uci -q set honkgate.config.panel_port='9090'
+uci -q get honkgate.config.panel_secret >/dev/null || uci -q set honkgate.config.panel_secret='666V888c'
+uci -q get honkgate.config.acl_mode >/dev/null || uci -q set honkgate.config.acl_mode='all'
+
+uci -q commit honkgate
+/etc/init.d/honkgate enable 2>/dev/null
+
+exit 0

@@ -1,0 +1,349 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=99
+STOP=01
+EXTRA_COMMANDS="clear_log clear_honk_log hot_reload wan_refresh update_geo"
+
+CORE=/usr/bin/honk-core
+WORKDIR=/etc/honkgate
+CONFIG="$WORKDIR/config.dae"
+DATA_DIR="$WORKDIR/data"
+CONFIG_HELPER=/usr/share/honkgate/config-helper.uc
+DEFAULT_CONFIG=/usr/share/honkgate/config.default.dae
+RUN_DIR=/var/run/honkgate
+RUNTIME_CONFIG="$RUN_DIR/honk.dae"
+LOG_DIR=/var/log/honkgate
+LOG_FILE="$LOG_DIR/honkgate.log"
+CORE_LOG_FILE="$LOG_DIR/honk.log"
+GEO_BASE_URLS='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release'
+
+ensure_dirs() {
+	mkdir -p -m 0700 "$RUN_DIR" "$LOG_DIR" "$DATA_DIR"
+}
+
+log() {
+	mkdir -p -m 0700 "$LOG_DIR"
+	printf '%s [honkgate] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"
+}
+
+clear_log() {
+	mkdir -p -m 0700 "$LOG_DIR" && : > "$LOG_FILE"
+}
+
+clear_honk_log() {
+	mkdir -p -m 0700 "$LOG_DIR" && : > "$CORE_LOG_FILE" && rm -f "$CORE_LOG_FILE.1"
+}
+
+is_enabled() {
+	local enabled
+	config_load honkgate
+	config_get_bool enabled config enabled 0
+	[ "$enabled" = 1 ]
+}
+
+check_kernel_version() {
+	local rel major minor
+	rel="$(cat /proc/sys/kernel/osrelease 2>/dev/null || uname -r)"
+	major="${rel%%.*}"
+	minor="${rel#*.}"
+	minor="${minor%%[!0-9]*}"
+	case "$major" in ''|*[!0-9]*) return 1 ;; esac
+	case "$minor" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$major" -gt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -ge 12 ]; }
+}
+
+is_service_running() {
+	local q="${2:+.$2}"
+	ubus call service list "{\"name\":\"$1\"}" 2>/dev/null |
+		jsonfilter -q -e "@.${1}.instances${q:-[*]}.running" | grep -q true
+}
+
+resolve_geodata_dir() {
+	local d
+	for d in "$DATA_DIR" /usr/share/honk /usr/share/dae /usr/share/v2ray; do
+		if [ -s "$d/geoip.dat" ] && [ -s "$d/geosite.dat" ]; then
+			printf '%s\n' "$d"
+			return 0
+		fi
+	done
+	return 1
+}
+
+fail_start() {
+	log "$1"
+	printf '%s\n' "$1" >&2
+}
+
+compile_runtime_config() {
+	local if_changed=0 src_config="$CONFIG" tmp_config="$RUN_DIR/.honk.dae.$$" err
+	[ "${1:-}" = "--if-changed" ] && if_changed=1
+	[ -s "$src_config" ] || src_config="$DEFAULT_CONFIG"
+	if [ ! -s "$src_config" ]; then
+		fail_start "Missing HonkGate configuration at $src_config."
+		return 1
+	fi
+	ensure_dirs || {
+		fail_start 'Failed to create runtime or data directories.'
+		return 1
+	}
+	if ! err="$(HONK_DATA_DIR="$DATA_DIR" ucode "$CONFIG_HELPER" prepare "$src_config" "$tmp_config" 2>&1)" ||
+		! chmod 0600 "$tmp_config"; then
+		rm -f "$tmp_config"
+		[ -n "$err" ] && fail_start "$err"
+		fail_start 'Runtime configuration compilation failed. Review the error above or verify settings and nodes.'
+		return 1
+	fi
+	if [ "$if_changed" = 1 ] && [ -s "$RUNTIME_CONFIG" ] && cmp -s "$tmp_config" "$RUNTIME_CONFIG"; then
+		rm -f "$tmp_config"
+		return 2
+	fi
+	if ! mv -f "$tmp_config" "$RUNTIME_CONFIG"; then
+		rm -f "$tmp_config"
+		fail_start 'Runtime configuration compilation failed. Review the error above or verify settings and nodes.'
+		return 1
+	fi
+	return 0
+}
+
+hot_reload() {
+	if ! is_service_running honkgate main; then
+		fail_start 'HonkGate is not running; cannot hot-reload.'
+		return 1
+	fi
+	compile_runtime_config || return 1
+	if "$CORE" reload 2>>"$LOG_FILE"; then
+		log 'Sent SIGHUP hot-reload signal to honk-core. Check honk.log for activation status.'
+		return 0
+	fi
+	fail_start 'Failed to send SIGHUP hot-reload signal to honk-core.'
+	return 1
+}
+
+wan_refresh() {
+	local pid i=0
+	is_enabled || return 0
+	pid="$(ubus call service list '{"name":"honkgate"}' 2>/dev/null | jsonfilter -q -e '@.honkgate.instances.main.pid')"
+	[ -n "$pid" ] || return 0
+	while ! grep -qs '^SigCgt:.*[13579bdfBDF]$' "/proc/$pid/status"; do
+		[ -r "/proc/$pid/status" ] && [ "$((i += 1))" -lt 30 ] || return 0
+		sleep 1
+	done
+	compile_runtime_config --if-changed || return 0
+	"$CORE" reload 2>>"$LOG_FILE" &&
+		log 'Refreshed local interface protection rules via SIGHUP after WAN change.' || true
+}
+
+fetch_geo_pair() {
+	local timeout="$1" base="$2" suffix="$3" rc1=0 rc2=0
+	uclient-fetch -T "$timeout" -O "$tmp_dir/geoip.dat$suffix" "$base/geoip.dat$suffix" 2>"$tmp_dir/err1" & p1=$!
+	uclient-fetch -T "$timeout" -O "$tmp_dir/geosite.dat$suffix" "$base/geosite.dat$suffix" 2>"$tmp_dir/err2" & p2=$!
+	wait "$p1" || rc1=$?; p1=
+	wait "$p2" || rc2=$?; p2=
+	[ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && return 0
+	cp -f "$tmp_dir/err$([ "$rc1" -ne 0 ] && echo 1 || echo 2)" "$tmp_dir/err" 2>/dev/null || true
+	return 1
+}
+
+update_geo() {
+	umask 077
+	local cur_dir base chosen= rest_urls= dat_ok=0 sum_err=0 dat_timeout f sum actual err
+	tmp_dir= tmp_ip= tmp_site= p1= p2=
+	mkdir -p -m 0700 "$RUN_DIR" || return 1
+	tmp_dir="$(mktemp -d "$RUN_DIR/.geo-upd.XXXXXX")" || return 1
+	trap 'kill ${p1:+"$p1"} ${p2:+"$p2"} 2>/dev/null || true; rm -rf ${tmp_dir:+"$tmp_dir"} ${tmp_ip:+"$tmp_ip"} ${tmp_site:+"$tmp_site"}' EXIT
+	trap 'exit 143' INT TERM
+
+	for base in $GEO_BASE_URLS; do
+		if [ -n "$chosen" ]; then
+			rest_urls="$rest_urls $base"
+			continue
+		fi
+		fetch_geo_pair 4 "$base" ".sha256sum" || continue
+		: > "$tmp_dir/err"; chosen="$base"; rest_urls="$base"
+		for f in geoip.dat geosite.dat; do
+			sum="$(awk 'NR==1 { print tolower($1) }' "$tmp_dir/$f.sha256sum")" &&
+				[ "${#sum}" -eq 64 ] && case "$sum" in *[!0-9a-f]*) false ;; esac &&
+				printf '%s' "$sum" > "$tmp_dir/$f.sum" || { chosen=; rest_urls=; break; }
+		done
+	done
+	if [ -z "$chosen" ]; then
+		err="$(awk '{ sub(/.*\r/, "") } NF { l=$0 } END { print l }' "$tmp_dir/err" 2>/dev/null)"
+		fail_start 'Could not download Geo data SHA-256 checksums.'
+		[ -n "$err" ] && fail_start "$err"
+		return 1
+	fi
+
+	cur_dir="$(resolve_geodata_dir || true)"
+	if [ -n "$cur_dir" ] &&
+		[ "$(sha256sum "$cur_dir/geoip.dat" 2>/dev/null | awk '{print tolower($1)}')" = "$(cat "$tmp_dir/geoip.dat.sum")" ] &&
+		[ "$(sha256sum "$cur_dir/geosite.dat" 2>/dev/null | awk '{print tolower($1)}')" = "$(cat "$tmp_dir/geosite.dat.sum")" ]; then
+		log 'Geo data is already up to date.'
+		printf '%s\n' unchanged
+		return 0
+	fi
+
+	dat_timeout=18
+	case "$rest_urls" in *' '*) dat_timeout=11 ;; esac
+	: > "$tmp_dir/err"
+	for base in $rest_urls; do
+		fetch_geo_pair "$dat_timeout" "$base" "" || continue
+		dat_ok=1
+		for f in geoip.dat geosite.dat; do
+			actual="$(sha256sum "$tmp_dir/$f" 2>/dev/null | awk '{print tolower($1)}')"
+			[ -s "$tmp_dir/$f" ] && [ "$actual" = "$(cat "$tmp_dir/$f.sum")" ] || { dat_ok=0; sum_err=1; break; }
+		done
+		[ "$dat_ok" -eq 1 ] && break
+	done
+	if [ "$dat_ok" -ne 1 ]; then
+		if [ "$sum_err" -eq 1 ]; then
+			fail_start 'Downloaded Geo data failed SHA-256 verification.'
+		else
+			err="$(awk '{ sub(/.*\r/, "") } NF { l=$0 } END { print l }' "$tmp_dir/err" 2>/dev/null)"
+			fail_start 'Could not download geoip.dat or geosite.dat.'
+			[ -n "$err" ] && fail_start "$err"
+		fi
+		return 1
+	fi
+
+	mkdir -p -m 0700 "$DATA_DIR" || { fail_start 'Could not save the downloaded Geo data.'; return 1; }
+
+	tmp_ip="$(mktemp "$DATA_DIR/.geoip.dat.XXXXXX")" &&
+		tmp_site="$(mktemp "$DATA_DIR/.geosite.dat.XXXXXX")" &&
+		cp "$tmp_dir/geoip.dat" "$tmp_ip" && chmod 0644 "$tmp_ip" &&
+		cp "$tmp_dir/geosite.dat" "$tmp_site" && chmod 0644 "$tmp_site" &&
+		mv -f "$tmp_ip" "$DATA_DIR/geoip.dat" && tmp_ip= &&
+		mv -f "$tmp_site" "$DATA_DIR/geosite.dat" && tmp_site= || {
+			fail_start 'Could not save the downloaded Geo data.'
+			return 1
+		}
+	log 'Saved Geo data cache. Restart HonkGate to apply it.'
+	printf '%s\n' updated
+}
+
+start_service() {
+	local rel geo_dir
+	is_enabled || return 0
+
+	START_FAILED=1
+	ensure_dirs || return 1
+
+	if [ ! -x "$CORE" ]; then
+		fail_start "Missing honk-core executable at $CORE."
+		return 1
+	fi
+
+	# Mutual exclusion with dae and standalone honk service (shared dae0/daens)
+	if is_service_running dae; then
+		fail_start 'dae is currently running; honk and dae share dae0/daens and cannot run simultaneously. Stop dae first.'
+		return 1
+	fi
+	if is_service_running honk; then
+		fail_start 'Standalone honk service is running; stop /etc/init.d/honk before starting HonkGate.'
+		return 1
+	fi
+
+	# Kernel & eBPF prerequisites
+	if ! check_kernel_version; then
+		rel="$(cat /proc/sys/kernel/osrelease 2>/dev/null || uname -r)"
+		fail_start "Linux kernel 6.12+ is required for honk eBPF TC datapath (detected: $rel)."
+		return 1
+	fi
+
+	if [ ! -e /sys/kernel/btf/vmlinux ] && [ ! -e /usr/lib/debug/boot/vmlinux ]; then
+		fail_start 'Kernel BTF is missing (/sys/kernel/btf/vmlinux or /usr/lib/debug/boot/vmlinux). Install vmlinux-btf for your kernel.'
+		return 1
+	fi
+
+	if [ ! -e /sys/fs/cgroup/cgroup.controllers ]; then
+		fail_start 'cgroup v2 is not mounted at /sys/fs/cgroup; honk requires cgroup v2.'
+		return 1
+	fi
+
+	if ! grep -qs ' /sys/fs/bpf bpf ' /proc/mounts; then
+		mkdir -p /sys/fs/bpf
+		if ! mount -t bpf bpf /sys/fs/bpf 2>>"$LOG_FILE"; then
+			fail_start 'Failed to mount bpffs at /sys/fs/bpf.'
+			return 1
+		fi
+	fi
+
+	compile_runtime_config || return 1
+
+	geo_dir="$(resolve_geodata_dir || true)"
+	if [ -z "$geo_dir" ]; then
+		log 'Warning: geoip.dat / geosite.dat not found; install v2ray-geoip + v2ray-geosite or run /etc/init.d/honkgate update_geo.'
+	fi
+
+	clear_honk_log
+
+	procd_open_instance main
+	procd_set_param command "$CORE" --store file -c "$RUNTIME_CONFIG" --log-file "$CORE_LOG_FILE"
+	procd_set_param limits nofile="1048576 1048576"
+	procd_set_param respawn
+	procd_set_param term_timeout 10
+	procd_set_param env NO_COLOR=1
+	[ -s /etc/TZ ] && procd_append_param env TZ="$(cat /etc/TZ)"
+	[ -n "$geo_dir" ] && procd_append_param env DAE_LOCATION_ASSET="$geo_dir"
+	procd_set_param stderr 1
+	procd_close_instance
+
+	procd_open_instance log_maintenance
+	procd_set_param command /bin/sh -c '
+		while sleep 180; do
+			rm -f "$2.1"
+			for f in "$1" "$2"; do
+				[ -s "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ge 131072 ] || continue
+				(tail -n 200 "$f" > "$f.trim" && cat "$f.trim" > "$f") 2>/dev/null || : > "$f"
+				rm -f "$f.trim"
+			done
+		done
+	' honkgate-log "$LOG_FILE" "$CORE_LOG_FILE"
+	procd_set_param respawn
+	procd_close_instance
+
+	START_FAILED=0
+	log 'honk-core started (--store file).'
+}
+
+stop_service() {
+	local was_running=0
+	[ -s "$RUNTIME_CONFIG" ] && was_running=1
+	rm -f "$RUNTIME_CONFIG" "$RUN_DIR"/.honk.dae.*
+	case "${action:-}" in
+		stop)
+			log 'Service stopped.'
+			clear_honk_log
+			;;
+		restart)
+			[ "$was_running" = 1 ] && log 'Restarting service...'
+			;;
+	esac
+}
+
+service_started() {
+	[ "${START_FAILED:-0}" = 0 ]
+}
+
+reload_service() {
+	local was_running=0
+	[ -s "$RUNTIME_CONFIG" ] && was_running=1
+	if is_enabled; then
+		[ "$was_running" = 1 ] && log 'Reloading service...'
+		stop
+		start
+	else
+		stop_service
+		start
+		if [ "$was_running" = 1 ]; then
+			log 'Service stopped.'
+			clear_honk_log
+		fi
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger "honkgate"
+	is_enabled || return 0
+	procd_add_raw_trigger "interface.*.up" 2000 /etc/init.d/honkgate wan_refresh
+}

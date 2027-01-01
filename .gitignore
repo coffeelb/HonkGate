@@ -1,0 +1,6 @@
+honk-core/src/
+*.apk
+*.ipk
+*.lmo
+uc.out
+.DS_Store

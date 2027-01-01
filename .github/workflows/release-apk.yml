@@ -1,0 +1,144 @@
+name: Release LuCI APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (defaults to v<PKG_VERSION>-r<PKG_RELEASE> from Makefile)'
+        required: false
+        type: string
+      notes:
+        description: 'Optional release notes (auto-generated when empty)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  OPENWRT_VERSION: '25.12.7'
+  OPENWRT_TARGET: 'x86/64'
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve package version and tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          pkg_ver=$(sed -n 's/^PKG_VERSION:=//p' luci-app-honkgate/Makefile)
+          pkg_rel=$(sed -n 's/^PKG_RELEASE:=//p' luci-app-honkgate/Makefile)
+          version="${pkg_ver}-r${pkg_rel}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            [ -n "$tag" ] || tag="v${version}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Install host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd gawk gettext file jq
+
+      - name: Validate package files
+        run: |
+          sh -n luci-app-honkgate/root/etc/init.d/honkgate
+          sh -n luci-app-honkgate/root/etc/uci-defaults/99-honkgate-uci
+          sh -n honk-core/build.sh
+          jq empty luci-app-honkgate/root/usr/share/luci/menu.d/luci-app-honkgate.json
+          jq empty luci-app-honkgate/root/usr/share/rpcd/acl.d/luci-app-honkgate.json
+          msgfmt -c -o /dev/null luci-app-honkgate/po/zh_Hans/honkgate.po
+          for f in luci-app-honkgate/htdocs/luci-static/resources/view/honkgate/*.js; do
+            node --check "$f"
+          done
+
+      - name: Download and verify OpenWrt SDK
+        id: sdk
+        run: |
+          base_url="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${OPENWRT_TARGET}"
+          mkdir -p /tmp/openwrt-sdk
+          cd /tmp/openwrt-sdk
+          curl -fsSLO "${base_url}/sha256sums"
+          sdk_tar=$(awk '/openwrt-sdk-.*\.tar\.zst$/ { sub(/^\*/, "", $2); print $2; exit }' sha256sums)
+          [ -n "$sdk_tar" ] || { echo "SDK tarball not found in sha256sums" >&2; exit 1; }
+          curl -fsSLO "${base_url}/${sdk_tar}"
+          grep -F "${sdk_tar}" sha256sums | sha256sum -c -
+          tar --zstd -xf "$sdk_tar"
+          sdk_dir="/tmp/openwrt-sdk/${sdk_tar%.tar.zst}"
+          echo "dir=${sdk_dir}" >> "$GITHUB_OUTPUT"
+
+      - name: Build LuCI APK packages
+        run: |
+          cd "${{ steps.sdk.outputs.dir }}"
+          ./scripts/feeds update luci
+          ./scripts/feeds install luci-base
+          ln -sfn "${GITHUB_WORKSPACE}/luci-app-honkgate" package/luci-app-honkgate
+          ln -sfn "${GITHUB_WORKSPACE}/vmlinux-btf-builtin" package/vmlinux-btf-builtin
+          make defconfig
+          make package/feeds/luci/luci-base/host/compile -j"$(nproc)" V=s
+          make -r -C package/luci-app-honkgate TOPDIR="$PWD" \
+            CONFIG_PACKAGE_luci-app-honkgate=m \
+            CONFIG_PACKAGE_luci-i18n-honkgate-zh-cn=m \
+            compile V=s
+          make -r -C package/vmlinux-btf-builtin TOPDIR="$PWD" \
+            CONFIG_PACKAGE_vmlinux-btf-builtin=m \
+            compile V=s
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          find bin/packages -type f \( \
+            -name "luci-app-honkgate-${{ steps.meta.outputs.version }}.apk" -o \
+            -name "luci-i18n-honkgate-zh-cn-${{ steps.meta.outputs.version }}.apk" -o \
+            -name "vmlinux-btf-builtin-*.apk" \
+          \) -exec cp -v {} "${GITHUB_WORKSPACE}/dist/" \;
+          [ "$(ls -1 "${GITHUB_WORKSPACE}/dist"/*.apk 2>/dev/null | wc -l)" -eq 3 ] || { echo "Expected 3 APKs in dist/" >&2; ls -la "${GITHUB_WORKSPACE}/dist"; exit 1; }
+
+          for apk in "${GITHUB_WORKSPACE}/dist"/*.apk; do
+            echo "=== adbdump $(basename "$apk") ==="
+            staging_dir/host/bin/apk adbdump "$apk" | head -n 35
+          done
+
+          cd "${GITHUB_WORKSPACE}/dist"
+          sha256sum *.apk > SHA256SUMS
+          ls -lh
+          cat SHA256SUMS
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: honkgate-${{ steps.meta.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          shopt -s nullglob
+          assets=(dist/*.apk dist/SHA256SUMS)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          elif [ -n "$RELEASE_NOTES" ]; then
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TAG" \
+              --notes "$RELEASE_NOTES"
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TAG" \
+              --generate-notes \
+              --notes "Includes the noarch LuCI app, Simplified Chinese translation, and \`vmlinux-btf-builtin\` (for ImmortalWrt/custom kernels with built-in \`/sys/kernel/btf/vmlinux\`) packaged with OpenWrt ${OPENWRT_VERSION} SDK tools. Install \`honk-core\` (with \`clash-api\` feature enabled) separately."
+          fi

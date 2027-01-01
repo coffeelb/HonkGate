@@ -1,0 +1,74 @@
+# HonkGate default configuration skeleton (/etc/honkgate/config.dae)
+#
+# Managed by HonkGate UI (do NOT define these top-level blocks here):
+# - node {}         : Node management
+# - subscription {} : Node management
+# - experimental {} : Proxy settings (Zashboard & cache persistence)
+#
+# Gateway self-protection (dnsmasq anti-loop, private/multicast direct(must)),
+# LAN access control, and global proxy clients are automatically prepended
+# to routing {} at runtime.
+#
+# Optional: define custom group {}, assets {}, or advanced global {} tuning keys
+# (e.g. nfqueue_enable, bootstrap_resolver, check_interval, tls_implementation,
+# udp_check_dns) here. Do NOT set UI/runtime-managed keys in global {}
+# (lan_interface, wan_interface, dial_mode, log_level, data_dir, log_file,
+# store_subscribe).
+# When group {} is omitted, HonkGate automatically synthesizes main-out / auto / manual.
+
+global {
+    # NFQUEUE UDP staging for LAN-forwarded UDP & fragmented DNS (set false only for ENOBUFS/nftables troubleshooting)
+    nfqueue_enable: true
+    # Global health check interval (upstream default: 30s)
+    check_interval: 30s
+    # Marked bootstrap DNS & direct health check target (IP:port, tcp://IP:port, or [IPv6]:port)
+    bootstrap_resolver: '223.5.5.5:53'
+    # Optional advanced tuning (uncomment as needed):
+    # tls_implementation: utls
+    # udp_check_dns: 'dns.google:53', '8.8.8.8', '2001:4860:4860::8888'
+    # tcp_check_url: 'https://www.gstatic.com/generate_204'
+    # tcp_check_http_method: HEAD
+    # check_tolerance: 50ms
+    # preconnect_node_count: 'auto'
+    # udp_warm_node_count: 0
+    # max_concurrent_dials: 64
+    # shutdown_wait_connections: false
+}
+
+dns {
+    use_host: true
+    ipversion_prefer: 4
+    cache {
+        size: 10000
+    }
+    upstream {
+        # Domestic direct DNS upstreams (comments must stay on separate lines)
+        alidns: 'udp://223.5.5.5:53' -> direct
+        dnspod: 'udp://119.29.29.29:53' -> direct
+        # Overseas DoH upstream routed via main-out
+        googledns: 'https://8.8.8.8/dns-query?tls_server_name=dns.google' -> main-out
+    }
+    resolver {
+        # Race domestic upstreams and clamp TTL to 60..600s
+        cn_direct {
+            upstream: fallback(alidns, dnspod, wait: 150ms)
+            ttl: 60..600
+        }
+    }
+    routing {
+        qtype(https, svcb) -> reject(nodata)
+        qname(geosite: cn) -> cn_direct
+        fallback: googledns
+    }
+}
+
+routing {
+    !dport(53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305) -> direct(must)
+    # Keep dip(geoip: cn) before domain() rules so eBPF offloads CN-IP direct flows in kernel without userspace sniffing
+    dip(geoip: cn) -> direct
+    domain(geosite: private) -> direct
+    domain(geosite: cn) -> direct
+    # Block QUIC (UDP 80/443) for non-domestic traffic so proxied apps fall back to TCP
+    l4proto(udp) && dport(80, 443) -> block
+    fallback: main-out
+}

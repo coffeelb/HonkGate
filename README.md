@@ -1,11 +1,11 @@
 # HonkGate
 
-**HonkGate** (`luci-app-honkgate`) is a minimal, lightweight OpenWrt LuCI frontend for [honk](https://github.com/daeuniverse/honk) (`honk-core`), reusing the clean four-page UX and engineering architecture of [MimoGate](https://github.com/coffeelb/MimoGate).
+**HonkGate** (`luci-app-honkgate`) is a minimal, lightweight OpenWrt LuCI frontend for [honk](https://github.com/daeuniverse/honk) (`honk-core`).
 
 It pairs **LuCI as the single source of truth** with **honk's native eBPF TC + NFQUEUE transparent proxy engine**, **Clash-compatible API + Zashboard**, and **zero-touch firewall / dnsmasq integration** (no custom nftables redirect tables, no policy routing tables, no dnsmasq config rewrites).
 
 > [!NOTE]
-> The LuCI layout takes inspiration from [MimoGate](https://github.com/coffeelb/MimoGate) and [HomeProxy](https://github.com/immortalwrt/homeproxy). Core engine and OpenWrt packaging references come from [daeuniverse/honk](https://github.com/daeuniverse/honk) and [daeuniverse/openwrt-packages](https://github.com/daeuniverse/openwrt-packages).
+> The LuCI layout takes inspiration from [HomeProxy](https://github.com/immortalwrt/homeproxy). Core engine and OpenWrt packaging references come from [daeuniverse/honk](https://github.com/daeuniverse/honk) and [daeuniverse/openwrt-packages](https://github.com/daeuniverse/openwrt-packages).
 
 ---
 

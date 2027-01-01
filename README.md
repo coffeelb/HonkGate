@@ -69,7 +69,7 @@ make menuconfig
 ```
 
 Select the packages in `menuconfig`:
-- `LuCI` -> `3. Applications` -> `luci-app-honkgate` (GeoIP/GeoSite data can be downloaded in-app via **Update data**, or optionally provided by `v2ray-geoip` and `v2ray-geosite`)
+- `LuCI` -> `3. Applications` -> `luci-app-honkgate` (Geo data can be downloaded in-app via **Download data** / **Update data** using MetaCubeX `geoip-lite.dat` + full `geosite.dat`, or optionally provided by `v2ray-geoip` and `v2ray-geosite` if full country GeoIP codes are needed)
 - `Network` -> `Web Servers/Proxies` -> `honk-core` (lightweight `clash-api` + `ebpf` build; optional if using upstream `honk`)
 - `Kernel` -> `vmlinux-btf-builtin` (for kernels carrying built-in BTF such as ImmortalWrt; official OpenWrt kernels use detached `vmlinux-btf`)
 
@@ -86,7 +86,7 @@ make package/HonkGate/luci-app-honkgate/compile V=s
 
 1. Open LuCI and go to **Services -> HonkGate -> Node management**.
 2. Add one or more **Custom nodes** (manually or via **Import share links**) and/or add a **Subscription**, then click **Save & Apply**.
-3. Go to **Proxy settings**, verify **LAN interfaces** (`br-lan`), **WAN interface** (`auto`), and optional **Dashboard** (Zashboard), enable **Proxy switch**, and click **Save & Apply**.
+3. Go to **Proxy settings**, click **Download data** to fetch Geo data (`geoip-lite.dat` saved as `geoip.dat` + full `geosite.dat`), verify **LAN interfaces** (`br-lan`), **WAN interface** (`auto`), and optional **Dashboard** (Zashboard), enable **Proxy switch**, and click **Save & Apply**.
 4. *(Optional)* Customize `dns {}`, `routing {}`, or optional `group {}` / `assets {}` / advanced `global {}` tuning keys in **Configuration editor** and click **Save & Apply**, then check connectivity & logs in **Status & logs**.
 
 ---
@@ -95,7 +95,7 @@ make package/HonkGate/luci-app-honkgate/compile V=s
 
 - UCI config (preserved across `sysupgrade`): `/etc/config/honkgate`
 - User DAE config (preserved across `sysupgrade`): `/etc/honkgate/config.dae`
-- Persistent data directory (state DB, subscription cache, Zashboard; preserved across `sysupgrade`): `/etc/honkgate/data/`
+- Persistent data directory (Geo data, state DB, subscription cache, Zashboard; preserved across `sysupgrade`): `/etc/honkgate/data/`
 - Compiled runtime config (`0600`): `/var/run/honkgate/honk.dae`
 - Runtime logs (in RAM `/var/log`, 128 KiB rolling trim): `/var/log/honkgate/honkgate.log`, `/var/log/honkgate/honk.log`
 

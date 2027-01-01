@@ -91,7 +91,9 @@ function parseQuery(qs) {
 function applyStreamTransport(node, qVal) {
 	let tr = qVal([ 'type', 'network', 'transport' ]).toLowerCase();
 	if (tr === 'splithttp') tr = 'xhttp';
-	if (tr === 'ws') {
+	if (!tr || tr === 'tcp' || tr === 'raw') {
+		node.transport = 'tcp';
+	} else if (tr === 'ws') {
 		node.transport = 'ws';
 		if (qVal([ 'path' ])) node.ws_path = qVal([ 'path' ]);
 		if (qVal([ 'host' ])) node.ws_host = qVal([ 'host' ]);
@@ -105,7 +107,7 @@ function applyStreamTransport(node, qVal) {
 		if (qVal([ 'mode' ])) node.xhttp_mode = qVal([ 'mode' ]);
 		if (qVal([ 'alpn' ])) node.tls_alpn = qVal([ 'alpn' ]);
 	} else {
-		node.transport = 'tcp';
+		throw new Error(_('Unsupported transport: %s').format(tr));
 	}
 }
 
@@ -324,9 +326,11 @@ function parseShareUri(rawLine) {
 		if ([ 'auto', 'none', 'xudp', 'uot-v2' ].includes(pe)) node.packet_encoding = pe;
 		applyStreamTransport(node, qVal);
 		const sec = qVal([ 'security' ]).toLowerCase();
-		if (sec === 'reality' || qVal([ 'pbk', 'publicKey' ])) {
+		const pbk = qVal([ 'pbk', 'publicKey' ]);
+		if (sec === 'reality' || pbk) {
+			if (!pbk) throw new Error(_('Missing Reality Public Key.'));
 			node.security = 'reality';
-			node.reality_public_key = qVal([ 'pbk', 'publicKey' ]);
+			node.reality_public_key = pbk;
 			if (qVal([ 'sid', 'shortId' ])) node.reality_short_id = qVal([ 'sid', 'shortId' ]);
 			if (qVal([ 'spx', 'spiderX' ])) node.reality_spider_x = qVal([ 'spx', 'spiderX' ]);
 			applyTls(node, qVal, false);

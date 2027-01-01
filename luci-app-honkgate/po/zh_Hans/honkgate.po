@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-honkgate 0.1.1\n"
+"Project-Id-Version: luci-app-honkgate 0.2.1\n"
 "PO-Revision-Date: 2026-12-28 00:00+0000\n"
 "Last-Translator: COFFEELB\n"
 "Language-Team: Chinese (Simplified)\n"
@@ -782,9 +782,6 @@ msgstr "面板监听端口必须在 1 到 65535 之间。"
 msgid "Dashboard access secret is required when the dashboard is enabled."
 msgstr "启用控制面板时必须设置访问密钥。"
 
-msgid "Dashboard UI download URL must be a valid HTTP(S) URL."
-msgstr "面板资源下载地址必须是有效的 HTTP(S) 链接。"
-
 msgid "Global proxy clients require a proxy group outbound in configuration."
 msgstr "配置缺少代理组出站，无法应用全局代理设备规则。"
 
@@ -871,3 +868,12 @@ msgstr "访问密钥不能以反斜杠（\\）结尾。"
 
 msgid "Access secret cannot contain both single and double quotes."
 msgstr "访问密钥不能同时包含单引号和双引号。"
+
+msgid "Access control mode must be one of: all, bypass, proxy."
+msgstr "控制模式必须是 all、bypass 或 proxy 之一。"
+
+msgid "Unsupported transport: %s"
+msgstr "不支持的传输协议：%s"
+
+msgid "Missing Reality Public Key."
+msgstr "缺少 Reality 公钥。"

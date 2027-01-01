@@ -16,7 +16,7 @@ RUNTIME_CONFIG="$RUN_DIR/honk.dae"
 LOG_DIR=/var/log/honkgate
 LOG_FILE="$LOG_DIR/honkgate.log"
 CORE_LOG_FILE="$LOG_DIR/honk.log"
-GEO_BASE_URLS='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release'
+GEO_BASE_URLS='https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release'
 
 ensure_dirs() {
 	mkdir -p -m 0700 "$RUN_DIR" "$LOG_DIR" "$DATA_DIR"

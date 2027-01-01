@@ -69,7 +69,7 @@ make menuconfig
 ```
 
 Select the packages in `menuconfig`:
-- `LuCI` -> `3. Applications` -> `luci-app-honkgate` (automatically pulls `v2ray-geoip` and `v2ray-geosite`)
+- `LuCI` -> `3. Applications` -> `luci-app-honkgate` (GeoIP/GeoSite data can be downloaded in-app via **Update data**, or optionally provided by `v2ray-geoip` and `v2ray-geosite`)
 - `Network` -> `Web Servers/Proxies` -> `honk-core` (lightweight `clash-api` + `ebpf` build; optional if using upstream `honk`)
 - `Kernel` -> `vmlinux-btf-builtin` (for kernels carrying built-in BTF such as ImmortalWrt; official OpenWrt kernels use detached `vmlinux-btf`)
 

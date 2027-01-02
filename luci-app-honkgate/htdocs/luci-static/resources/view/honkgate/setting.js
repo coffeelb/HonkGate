@@ -90,10 +90,18 @@ return view.extend({
 		const barVerEl = E('div', { 'class': 'v' }, verRes?.ok ? shortVersion(verRes.version) : _('Unknown'));
 		const warnEl = E('div', { 'class': 'hg-warns' });
 		let geoUpdating = false;
+		let geoAutoUpdating = false;
+		let geoAutoNotice = null;
 		let geoUpdateBtn = null;
 		let geoStateEl = null;
 		let geoStateContent = '—';
 		let geoBtnText = _('Update data');
+
+		const setGeoNotice = (message, type) => {
+			if (geoAutoNotice?.parentNode)
+				geoAutoNotice.parentNode.removeChild(geoAutoNotice);
+			geoAutoNotice = message ? ui.addNotification(null, E('p', message), type) : null;
+		};
 
 		const setGeoState = (content, btnText) => {
 			geoStateContent = content;
@@ -101,8 +109,10 @@ return view.extend({
 				geoBtnText = btnText;
 			if (geoStateEl)
 				dom.content(geoStateEl, content);
-			if (geoUpdateBtn)
+			if (geoUpdateBtn) {
 				geoUpdateBtn.textContent = geoBtnText;
+				geoUpdateBtn.disabled = geoUpdating || geoAutoUpdating;
+			}
 		};
 
 		const badge = (cls, text, dot = true) => E('span', { 'class': cls },
@@ -115,6 +125,7 @@ return view.extend({
 
 		const renderStatus = (st) => {
 			if (st == null) {
+				geoAutoUpdating = false;
 				dom.content(barStateEl, badge('hg-muted', _('Unknown')));
 				dom.content(barPanelEl, '—');
 				dom.content(barGeoEl, '—');
@@ -125,11 +136,24 @@ return view.extend({
 			dom.content(barStateEl, badge(st.running ? 'hg-ok' : 'hg-err', st.running ? _('Running') : _('Stopped')));
 			dom.content(barPanelEl, st.panel_enabled ? _('Enabled') : badge('hg-muted', _('Disabled'), false));
 
+			const nextAuto = !!st.geo_auto_updating;
+			if (nextAuto && !geoAutoUpdating)
+				setGeoNotice(_('Please wait for the proxy to become ready; Geo data will be downloaded and hot-reloaded automatically...'), 'info');
+			else if (!nextAuto && geoAutoUpdating)
+				setGeoNotice(st.geo_ready
+					? _('Geo data updated and hot-reloaded.')
+					: (st.running ? _('Automatic Geo data download failed. Please check proxy connectivity or click "Download data" manually.') : null),
+					st.geo_ready ? 'info' : 'warning');
+			geoAutoUpdating = nextAuto;
+
 			if (st.geo_ready) {
 				const geoFullTime = st.geo_mtime ? formatMtime(st.geo_mtime) : '';
 				const geoSrc = st.geo_source === 'data' ? _('Cached') : _('Installed');
 				dom.content(barGeoEl, geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime.slice(5)) : geoSrc);
 				setGeoState(geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime) : geoSrc, _('Update data'));
+			} else if (geoAutoUpdating) {
+				dom.content(barGeoEl, badge('hg-muted', _('Downloading...'), false));
+				setGeoState(badge('hg-muted', _('Downloading...'), false), _('Download data'));
 			} else {
 				dom.content(barGeoEl, badge('hg-err', _('Not downloaded'), false));
 				setGeoState(badge('hg-err', _('Not downloaded · Click the button on the left to download'), false), _('Download data'));
@@ -160,9 +184,10 @@ return view.extend({
 			geoUpdateBtn = E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
-				'disabled': geoUpdating ? '' : null,
+				'disabled': (geoUpdating || geoAutoUpdating) ? '' : null,
 				'click': ui.createHandlerFn(this, async () => {
 					geoUpdating = true;
+					setGeoNotice(null);
 					try {
 						const res = await updateGeo();
 						if (!res?.ok)
@@ -187,7 +212,7 @@ return view.extend({
 					finally {
 						geoUpdating = false;
 						if (geoUpdateBtn)
-							geoUpdateBtn.disabled = false;
+							geoUpdateBtn.disabled = geoAutoUpdating;
 					}
 				})
 			}, geoBtnText);

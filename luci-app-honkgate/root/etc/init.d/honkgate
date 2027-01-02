@@ -321,6 +321,13 @@ start_service() {
 	procd_set_param respawn
 	procd_close_instance
 
+	if [ -z "$geo_dir" ]; then
+		procd_open_instance geo_init
+		procd_set_param command /bin/sh -c 'sleep 10; /etc/init.d/honkgate update_geo >/dev/null 2>&1 || { sleep 15; /etc/init.d/honkgate update_geo >/dev/null 2>&1; }'
+		procd_set_param term_timeout 2
+		procd_close_instance
+	fi
+
 	START_FAILED=0
 	log 'honk-core started (--store file).'
 }

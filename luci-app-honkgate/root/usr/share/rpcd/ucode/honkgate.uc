@@ -105,6 +105,7 @@ function status(request) {
 			return request.reply(failure('Could not read procd service status.'));
 
 		const instance = state?.honkgate?.instances?.main;
+		const geoAutoUpdating = !!state?.honkgate?.instances?.geo_init?.running;
 		const uci = cursor();
 		const logLevel = uci.get('honkgate', 'config', 'log_level');
 		const counts = countEnabledSources(uci);
@@ -125,6 +126,7 @@ function status(request) {
 			geo_ready: geo.ready,
 			geo_source: geo.source,
 			geo_mtime: geo.mtime,
+			geo_auto_updating: geoAutoUpdating,
 			kernel_release: kernel.release,
 			kernel_ok: kernel.ok,
 			btf_ok: btfOk,
@@ -299,12 +301,21 @@ function updateGeo(request) {
 		return failure('A Geo data update is already in progress. Please try again shortly.');
 
 	updatingGeo = true;
-	return exec(init, [ 'update_geo' ], result => {
-		updatingGeo = false;
-		if (!result || result.code != 0)
-			return request.reply(failure('Could not update Geo data.', trim(result?.stderr ?? '')));
-		const status = trim(result.stdout ?? '') || 'updated';
-		request.reply({ ok: true, status, unchanged: status == 'unchanged' });
+	return bus.defer('service', 'list', { name: 'honkgate' }, (code, state) => {
+		if (code == 0 && state?.honkgate?.instances?.geo_init?.running) {
+			updatingGeo = false;
+			return request.reply(failure('A Geo data update is already in progress. Please try again shortly.'));
+		}
+		if (!exec(init, [ 'update_geo' ], result => {
+			updatingGeo = false;
+			if (!result || result.code != 0)
+				return request.reply(failure('Could not update Geo data.', trim(result?.stderr ?? '')));
+			const status = trim(result.stdout ?? '') || 'updated';
+			request.reply({ ok: true, status, unchanged: status == 'unchanged' });
+		})) {
+			updatingGeo = false;
+			request.reply(failure('Could not update Geo data.'));
+		}
 	}) ?? ((updatingGeo = false), failure('Could not update Geo data.'));
 }
 

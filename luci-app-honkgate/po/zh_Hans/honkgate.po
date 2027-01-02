@@ -818,6 +818,15 @@ msgstr "无法更新 Geo 数据。"
 msgid "A Geo data update is already in progress. Please try again shortly."
 msgstr "Geo 数据正在更新中，请稍后再试。"
 
+msgid "Please wait for the proxy to become ready; Geo data will be downloaded and hot-reloaded automatically..."
+msgstr "请等待代理就绪，随后将自动下载 Geo 数据并热重载生效…"
+
+msgid "Automatic Geo data download failed. Please check proxy connectivity or click \"Download data\" manually."
+msgstr "自动下载 Geo 数据失败，请检查代理连通性或手动点击「下载数据」。"
+
+msgid "Downloading..."
+msgstr "正在下载…"
+
 msgid "Could not download geoip.dat or geosite.dat."
 msgstr "无法下载 geoip.dat 或 geosite.dat。"
 

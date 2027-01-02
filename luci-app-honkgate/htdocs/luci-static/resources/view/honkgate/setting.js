@@ -132,7 +132,7 @@ return view.extend({
 				setGeoState(geoFullTime ? '%s · %s'.format(geoSrc, geoFullTime) : geoSrc, _('Update data'));
 			} else {
 				dom.content(barGeoEl, badge('hg-err', _('Not downloaded'), false));
-				setGeoState(badge('hg-err', _('Not downloaded'), false), _('Download data'));
+				setGeoState(badge('hg-err', _('Not downloaded · Click the button on the left to download'), false), _('Download data'));
 			}
 
 			const warnings = [];
@@ -148,8 +148,6 @@ return view.extend({
 				warnings.push(_('Kernel BTF is missing (/sys/kernel/btf/vmlinux or /usr/lib/debug/boot/vmlinux). Install vmlinux-btf for your kernel.'));
 			if (st.cgroup2_ok === false)
 				warnings.push(_('cgroup v2 is not mounted at /sys/fs/cgroup.'));
-			if (st.geo_ready === false)
-				warnings.push(_('Geo data is not downloaded yet. Click "Download data" below.'));
 
 			dom.content(warnEl, warnings.map(msg => E('p', {}, msg)));
 		};

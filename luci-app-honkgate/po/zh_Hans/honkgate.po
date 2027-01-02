@@ -63,6 +63,9 @@ msgstr "已安装"
 msgid "Not downloaded"
 msgstr "未下载"
 
+msgid "Not downloaded · Click the button on the left to download"
+msgstr "未下载 · 请点击左侧按钮下载"
+
 msgid "Download data"
 msgstr "下载数据"
 
@@ -86,9 +89,6 @@ msgstr "缺少内核 BTF（/sys/kernel/btf/vmlinux 或 /usr/lib/debug/boot/vmlin
 
 msgid "cgroup v2 is not mounted at /sys/fs/cgroup."
 msgstr "/sys/fs/cgroup 未挂载 cgroup v2。"
-
-msgid "Geo data is not downloaded yet. Click \"Download data\" below."
-msgstr "尚未下载 Geo 数据，请点击下方「下载数据」。"
 
 msgid "Proxy switch"
 msgstr "代理开关"

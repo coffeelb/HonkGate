@@ -807,7 +807,7 @@ function inspectDnsAndInjectBypass(dnsBody, bypassIps, negate) {
 	const upstreamBlk = filter(scanned.blocks, b => lc(b.name) == 'upstream')[0];
 	let directTarget = match(dnsBody, /(^|\n)[ \t]*cn_direct[ \t]*(\{|:)/) ? 'cn_direct' : '';
 	if (!directTarget && upstreamBlk) {
-		const m = match(extractBlockBody(scanned.lines, upstreamBlk), /(^|\n)[ \t]*([a-zA-Z0-9_.-]+)[ \t]*:[^\n]*->[ \t]*direct([ \t]*#[^\n]*)?(\n|$)/);
+		const m = match(extractBlockBody(scanned.lines, upstreamBlk), /(^|\n)[ \t]*([a-zA-Z0-9_.-]+)[ \t]*:[^\n]*->[ \t]*direct[ \t]*(#[^\n]*)?(\n|$)/);
 		if (m) directTarget = m[2];
 	}
 	if (!routingBlk || !directTarget) {

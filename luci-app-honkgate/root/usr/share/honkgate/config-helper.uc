@@ -9,7 +9,7 @@ const DEFAULT_DATA_DIR = '/etc/honkgate/data';
 const DEFAULT_UI_URL = 'https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip';
 const DEFAULT_BOOTSTRAP_DNS = '223.5.5.5:53';
 const DEFAULT_TCP_CHECK_URL = 'https://www.gstatic.com/generate_204';
-const DEFAULT_CHECK_INTERVAL = '30s';
+const DEFAULT_CHECK_INTERVAL = '300s';
 const MAX_TOP_LEVEL_GROUPS = 250;
 
 const MANAGED_GLOBAL_ERRORS = {
@@ -801,34 +801,29 @@ function inspectRoutingFallback(bodyText) {
 function inspectDnsAndInjectBypass(dnsBody, bypassIps, negate) {
 	if (!length(bypassIps))
 		return dnsBody;
-	// Only inject sip(...) / !sip(...) -> cn_direct if cn_direct is declared in dns {} AND Tier 2 flat routing {} exists
-	if (match(dnsBody, /(^|\n)[ \t]*cn_direct[ \t]*(\{|:)/) == null)
-		return dnsBody;
 
 	const scanned = scanDaeBlocks(dnsBody, false);
-	let routingBlk = null;
-	for (let blk in scanned.blocks) {
-		if (blk.name == 'routing') {
-			routingBlk = blk;
-			break;
-		}
+	const routingBlk = filter(scanned.blocks, b => lc(b.name) == 'routing')[0];
+	const upstreamBlk = filter(scanned.blocks, b => lc(b.name) == 'upstream')[0];
+	let directTarget = match(dnsBody, /(^|\n)[ \t]*cn_direct[ \t]*(\{|:)/) ? 'cn_direct' : '';
+	if (!directTarget && upstreamBlk) {
+		const m = match(extractBlockBody(scanned.lines, upstreamBlk), /(^|\n)[ \t]*([a-zA-Z0-9_.-]+)[ \t]*:[^\n]*->[ \t]*direct([ \t]*#[^\n]*)?(\n|$)/);
+		if (m) directTarget = m[2];
 	}
-	if (!routingBlk)
+	if (!routingBlk || !directTarget) {
+		warn('Warning: ACL DNS bypass injection skipped (missing routing {} or direct DNS target in dns {}).\n');
 		return dnsBody;
-	for (let child in routingBlk.children) {
-		if (child.name == 'request')
-			return dnsBody;
 	}
-
-	const ipExpr = join(', ', map(bypassIps, formatIpArg));
-	const injected = '        ' + (negate ? '!sip(' : 'sip(') + ipExpr + ') -> cn_direct';
+	const targetBlk = filter(routingBlk.children, c => lc(c.name) == 'request')[0] || routingBlk;
+	const indent = targetBlk == routingBlk ? '        ' : '            ';
+	const injected = indent + (negate ? '!sip(' : 'sip(') + join(', ', map(bypassIps, formatIpArg)) + ') -> ' + directTarget;
 	const out = [];
 	for (let li = 0; li < length(scanned.lines); li++) {
-		if (li == routingBlk.startLine) {
+		if (li == targetBlk.startLine) {
 			const line = scanned.lines[li];
-			const tail = trim(substr(line, routingBlk.openCol + 1));
+			const tail = trim(substr(line, targetBlk.openCol + 1));
 			if (length(tail) && substr(tail, 0, 1) != '#')
-				push(out, substr(line, 0, routingBlk.openCol + 1), injected, '        ' + tail);
+				push(out, substr(line, 0, targetBlk.openCol + 1), injected, indent + tail);
 			else
 				push(out, line, injected);
 		} else {
@@ -1523,6 +1518,37 @@ function cmdPrepare(src, dst, opts) {
 		fail('Could not write runtime configuration.');
 }
 
+function restartSignature(raw) {
+	const norm = (text, skipRe) => join('\n', filter(map(splitLines(text), trim),
+		l => length(l) && substr(l, 0, 1) != '#' && (!skipRe || !match(lc(l), skipRe))));
+	const hotGlobal = /^['"]?(dial_mode|bootstrap_resolver|check_tolerance|max_concurrent_dials|udp_warm_node_count|shutdown_wait_connections)['"]?[ \t]*:/;
+	const dnsScalar = /^['"]?(bind|max_cache_size|optimistic_cache[a-z_]*)['"]?[ \t]*:/;
+	const doc = scanDaeBlocks(raw, false);
+	const parts = [];
+	for (let blk in doc.blocks) {
+		const nm = lc(blk.name);
+		if (index([ 'node', 'subscription', 'group', 'routing' ], nm) >= 0) continue;
+		const body = extractBlockBody(doc.lines, blk);
+		if (nm == 'global') {
+			push(parts, 'global\n' + norm(body, hotGlobal));
+		} else if (nm == 'dns') {
+			const sub = scanDaeBlocks(body, false);
+			const dp = [];
+			for (let li = 0; li < length(sub.lines); li++) {
+				const l = trim(sub.lines[li]);
+				if (!length(filter(sub.blocks, cb => li >= cb.startLine && li <= cb.endLine)) && match(lc(l), dnsScalar))
+					push(dp, l);
+			}
+			for (let cb in sub.blocks)
+				if (lc(cb.name) == 'cache') push(dp, 'cache\n' + norm(extractBlockBody(sub.lines, cb)));
+			if (length(dp)) push(parts, 'dns\n' + join('\n', dp));
+		} else {
+			push(parts, nm + '\n' + norm(body));
+		}
+	}
+	return join('\n--\n', parts);
+}
+
 const cmd = ARGV[0];
 if (cmd == 'prepare') {
 	const opts = { skeleton: false, override: null };
@@ -1538,6 +1564,10 @@ if (cmd == 'prepare') {
 	if (length(pos) != 2)
 		fail('Usage: config-helper.uc prepare [--skeleton] [--override file] <src> <dst>');
 	cmdPrepare(pos[0], pos[1], opts);
+} else if (cmd == 'can-hot-reload') {
+	const a = length(ARGV) == 3 ? fs.readfile(ARGV[1]) : null;
+	const b = a != null ? fs.readfile(ARGV[2]) : null;
+	exit(a != null && b != null && restartSignature(a) == restartSignature(b) ? 0 : 1);
 } else {
-	fail('Usage: config-helper.uc prepare [--skeleton] [--override file] <src> <dst>');
+	fail('Usage: config-helper.uc <prepare|can-hot-reload> ...');
 }

@@ -76,8 +76,9 @@ fail_start() {
 }
 
 compile_runtime_config() {
-	local if_changed=0 src_config="$CONFIG" tmp_config="$RUN_DIR/.honk.dae.$$" err
+	local if_changed=0 dst="" src_config="$CONFIG" tmp_config="$RUN_DIR/.honk.dae.$$" err
 	[ "${1:-}" = "--if-changed" ] && if_changed=1
+	[ "${1:-}" = "--to" ] && { dst="$2"; tmp_config="$dst"; }
 	[ -s "$src_config" ] || src_config="$DEFAULT_CONFIG"
 	if [ ! -s "$src_config" ]; then
 		fail_start "Missing HonkGate configuration at $src_config."
@@ -94,6 +95,8 @@ compile_runtime_config() {
 		fail_start 'Runtime configuration compilation failed. Review the error above or verify settings and nodes.'
 		return 1
 	fi
+	[ -n "$err" ] && log "$err"
+	[ -n "$dst" ] && return 0
 	if [ "$if_changed" = 1 ] && [ -s "$RUNTIME_CONFIG" ] && cmp -s "$tmp_config" "$RUNTIME_CONFIG"; then
 		rm -f "$tmp_config"
 		return 2
@@ -122,7 +125,6 @@ hot_reload() {
 
 wan_refresh() {
 	local pid i=0
-	is_enabled || return 0
 	pid="$(ubus call service list '{"name":"honkgate"}' 2>/dev/null | jsonfilter -q -e '@.honkgate.instances.main.pid')"
 	[ -n "$pid" ] || return 0
 	while ! grep -qs '^SigCgt:.*[13579bdfBDF]$' "/proc/$pid/status"; do
@@ -224,7 +226,7 @@ update_geo() {
 		log 'Saved Geo data cache.'
 		printf '%s\n' saved
 	elif [ -n "$cur_dir" ] && [ "$cur_dir" != "$DATA_DIR" ]; then
-		if is_enabled && /etc/init.d/honkgate restart >/dev/null 2>&1; then
+		if /etc/init.d/honkgate restart >/dev/null 2>&1; then
 			log 'Saved Geo data cache and restarted HonkGate.'
 			printf '%s\n' restarted
 		else
@@ -240,9 +242,17 @@ update_geo() {
 	fi
 }
 
-start_service() {
-	local rel geo_dir
+boot() {
 	is_enabled || return 0
+	start "$@"
+}
+
+start_service() {
+	local rel geo_dir cg
+	[ "${HONKGATE_STOP_ONLY:-0}" = 1 ] && return 0
+	if [ "${pkgname:-}" = "luci-app-honkgate" ]; then
+		is_enabled || return 0
+	fi
 
 	START_FAILED=1
 	ensure_dirs || return 1
@@ -277,6 +287,16 @@ start_service() {
 	if [ ! -e /sys/fs/cgroup/cgroup.controllers ]; then
 		fail_start 'cgroup v2 is not mounted at /sys/fs/cgroup; honk requires cgroup v2.'
 		return 1
+	fi
+
+	if grep -qsw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
+		mkdir -p /sys/fs/cgroup/services/honkgate 2>/dev/null || true
+		for cg in /sys/fs/cgroup /sys/fs/cgroup/services /sys/fs/cgroup/services/honkgate; do
+			[ -w "$cg/cgroup.subtree_control" ] || continue
+			grep -qsw memory "$cg/cgroup.subtree_control" 2>/dev/null ||
+				echo +memory > "$cg/cgroup.subtree_control" 2>/dev/null ||
+				log "Warning: cannot enable cgroup v2 memory controller in $cg."
+		done
 	fi
 
 	if ! grep -qs ' /sys/fs/bpf bpf ' /proc/mounts; then
@@ -361,24 +381,34 @@ service_started() {
 }
 
 reload_service() {
-	local was_running=0
+	local was_running=0 tmp_config="$RUN_DIR/.honk.dae.$$" pid
 	[ -s "$RUNTIME_CONFIG" ] && was_running=1
-	if is_enabled; then
-		[ "$was_running" = 1 ] && log 'Reloading service...'
-		stop
-		start
-	else
+	if ! is_enabled; then
 		stop_service
-		start
-		if [ "$was_running" = 1 ]; then
-			log 'Service stopped.'
-			clear_honk_log
-		fi
+		HONKGATE_STOP_ONLY=1; start; HONKGATE_STOP_ONLY=0
+		[ "$was_running" = 1 ] && { log 'Service stopped.'; clear_honk_log; }
+		return 0
 	fi
+	is_service_running honkgate main || { start; return; }
+	compile_runtime_config --to "$tmp_config" || return 1
+	[ -s "$RUNTIME_CONFIG" ] && cmp -s "$tmp_config" "$RUNTIME_CONFIG" && { rm -f "$tmp_config"; return 0; }
+	pid="$(ubus call service list '{"name":"honkgate"}' 2>/dev/null | jsonfilter -q -e '@.honkgate.instances.main.pid')"
+	if [ -n "$pid" ] && [ -s "$RUNTIME_CONFIG" ] &&
+		grep -qs '^SigCgt:.*[13579bdfBDF]$' "/proc/$pid/status" &&
+		ucode "$CONFIG_HELPER" can-hot-reload "$RUNTIME_CONFIG" "$tmp_config" 2>/dev/null; then
+		if mv -f "$tmp_config" "$RUNTIME_CONFIG" && "$CORE" reload 2>>"$LOG_FILE"; then
+			log 'Applied configuration changes via SIGHUP hot-reload.'
+			return 0
+		fi
+		log 'SIGHUP hot-reload failed; falling back to full restart.'
+	fi
+	rm -f "$tmp_config"
+	log 'Reloading service (restart required)...'
+	stop
+	start
 }
 
 service_triggers() {
 	procd_add_reload_trigger "honkgate"
-	is_enabled || return 0
 	procd_add_raw_trigger "interface.*.up" 2000 /etc/init.d/honkgate wan_refresh
 }

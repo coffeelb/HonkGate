@@ -19,8 +19,8 @@
 global {
     # NFQUEUE UDP staging for LAN-forwarded UDP & fragmented DNS (set false only for ENOBUFS/nftables troubleshooting)
     nfqueue_enable: true
-    # Global health check interval (upstream default: 30s)
-    check_interval: 30s
+    # Global health check interval (OpenWrt default: 300s)
+    check_interval: 300s
     # Marked bootstrap DNS & direct health check target (IP:port, tcp://IP:port, or [IPv6]:port)
     bootstrap_resolver: '223.5.5.5:53'
     # Optional advanced tuning (uncomment as needed):

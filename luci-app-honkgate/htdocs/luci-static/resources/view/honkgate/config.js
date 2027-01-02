@@ -139,7 +139,7 @@ return view.extend({
 				if (!st?.ok)
 					throw new Error(errorText(st));
 				const running = !!st.running;
-				action = running ? 'restart' : (st.enabled && st.configured ? 'start' : null);
+				action = running ? (st.enabled ? 'reload' : 'hot_reload') : (st.enabled && st.configured ? 'start' : null);
 				if (action) {
 					const actionRes = await serviceAction(action);
 					if (!actionRes?.ok)
@@ -152,7 +152,8 @@ return view.extend({
 
 			const msgs = {
 				start: _('Saved and started HonkGate.'),
-				restart: _('Configuration changes applied.')
+				reload: _('Configuration changes applied.'),
+				hot_reload: _('Configuration changes applied.')
 			};
 			showResult(true, msgs[action] || _('Contents have been saved.'));
 		});

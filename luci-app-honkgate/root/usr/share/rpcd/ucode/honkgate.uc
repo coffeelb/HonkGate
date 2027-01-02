@@ -321,10 +321,10 @@ function updateGeo(request) {
 
 function serviceAction(request) {
 	const action = request.args.action;
-	if (index([ 'start', 'stop', 'restart', 'hot_reload', 'clear_log', 'clear_honk_log' ], action) < 0)
+	if (index([ 'start', 'stop', 'restart', 'reload', 'hot_reload', 'clear_log', 'clear_honk_log' ], action) < 0)
 		return failure('Invalid service action.');
 
-	if (action == 'start' || action == 'restart' || action == 'hot_reload') {
+	if (action == 'start' || action == 'restart' || action == 'reload' || action == 'hot_reload') {
 		if (!fs.access(core, 'x'))
 			return failure('honk-core was not found.');
 		const counts = countEnabledSources(cursor());

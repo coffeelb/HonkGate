@@ -794,11 +794,20 @@ msgstr "无法写入运行期配置。"
 msgid "Update data"
 msgstr "更新数据"
 
-msgid "Downloads latest GeoIP and GeoSite data to cache (/etc/honkgate/data/) with SHA-256 verification. Restart HonkGate to apply."
-msgstr "下载最新 GeoIP / GeoSite 数据并校验 SHA-256，保存到缓存（/etc/honkgate/data/），重启 HonkGate 后生效。"
+msgid "Downloads latest GeoIP and GeoSite data to cache (/etc/honkgate/data/) with SHA-256 verification and hot-reloads automatically when running."
+msgstr "下载最新 GeoIP / GeoSite 数据并校验 SHA-256，保存到缓存（/etc/honkgate/data/），服务运行中将自动热重载生效。"
 
 msgid "Geo data is already up to date."
 msgstr "Geo 数据已是最新。"
+
+msgid "Geo data updated and hot-reloaded."
+msgstr "Geo 数据已更新并热重载生效。"
+
+msgid "Geo data updated and HonkGate restarted to apply."
+msgstr "Geo 数据已更新，并已重启 HonkGate 生效。"
+
+msgid "Geo data downloaded and saved."
+msgstr "Geo 数据已下载并保存。"
 
 msgid "Geo data updated. Restart HonkGate to apply."
 msgstr "Geo 数据已更新，请重启 HonkGate 使之生效。"

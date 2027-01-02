@@ -303,7 +303,8 @@ function updateGeo(request) {
 		updatingGeo = false;
 		if (!result || result.code != 0)
 			return request.reply(failure('Could not update Geo data.', trim(result?.stderr ?? '')));
-		request.reply({ ok: true, unchanged: trim(result.stdout ?? '') == 'unchanged' });
+		const status = trim(result.stdout ?? '') || 'updated';
+		request.reply({ ok: true, status, unchanged: status == 'unchanged' });
 	}) ?? ((updatingGeo = false), failure('Could not update Geo data.'));
 }
 

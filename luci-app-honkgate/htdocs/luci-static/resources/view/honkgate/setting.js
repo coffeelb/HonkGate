@@ -168,9 +168,16 @@ return view.extend({
 						if (!res?.ok)
 							throw new Error(rpcError(res, _('Could not update Geo data.')));
 						await syncStatus();
-						ui.addNotification(null, E('p', res.unchanged
-							? _('Geo data is already up to date.')
-							: _('Geo data updated. Restart HonkGate to apply.')), 'info')
+						const statusMsg = {
+							unchanged: _('Geo data is already up to date.'),
+							reloaded: _('Geo data updated and hot-reloaded.'),
+							restarted: _('Geo data updated and HonkGate restarted to apply.'),
+							saved: _('Geo data downloaded and saved.'),
+							updated: _('Geo data updated. Restart HonkGate to apply.')
+						};
+						const status = res.status || (res.unchanged ? 'unchanged' : 'updated');
+						ui.addNotification(null, E('p', statusMsg[status] || statusMsg.updated),
+							status === 'updated' ? 'warning' : 'info')
 							.scrollIntoView({ block: 'nearest' });
 					}
 					catch (e) {
@@ -299,7 +306,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('general', form.DummyValue, '_update_geo', _('Geo data'),
-			_('Downloads latest GeoIP and GeoSite data to cache (/etc/honkgate/data/) with SHA-256 verification. Restart HonkGate to apply.'));
+			_('Downloads latest GeoIP and GeoSite data to cache (/etc/honkgate/data/) with SHA-256 verification and hot-reloads automatically when running.'));
 		o.cfgvalue = createUpdateGeoWidget;
 
 		o = s.taboption('general', form.Flag, 'panel_enabled', _('Dashboard'),

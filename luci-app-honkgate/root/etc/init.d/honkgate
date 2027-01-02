@@ -217,8 +217,27 @@ update_geo() {
 			fail_start 'Could not save the downloaded Geo data.'
 			return 1
 		}
-	log 'Saved Geo data cache. Restart HonkGate to apply it.'
-	printf '%s\n' updated
+	rm -rf "$tmp_dir"
+	tmp_dir=
+
+	if ! is_service_running honkgate main; then
+		log 'Saved Geo data cache.'
+		printf '%s\n' saved
+	elif [ -n "$cur_dir" ] && [ "$cur_dir" != "$DATA_DIR" ]; then
+		if is_enabled && /etc/init.d/honkgate restart >/dev/null 2>&1; then
+			log 'Saved Geo data cache and restarted HonkGate.'
+			printf '%s\n' restarted
+		else
+			log 'Saved Geo data cache. Restart HonkGate to apply it.'
+			printf '%s\n' updated
+		fi
+	elif "$CORE" reload >/dev/null 2>>"$LOG_FILE"; then
+		log 'Saved Geo data cache and sent SIGHUP hot-reload signal to honk-core.'
+		printf '%s\n' reloaded
+	else
+		log 'Saved Geo data cache. Restart HonkGate to apply it.'
+		printf '%s\n' updated
+	fi
 }
 
 start_service() {
@@ -284,7 +303,7 @@ start_service() {
 	procd_set_param term_timeout 10
 	procd_set_param env NO_COLOR=1
 	[ -s /etc/TZ ] && procd_append_param env TZ="$(cat /etc/TZ)"
-	[ -n "$geo_dir" ] && procd_append_param env DAE_LOCATION_ASSET="$geo_dir"
+	[ "$geo_dir" = /usr/share/v2ray ] && procd_append_param env DAE_LOCATION_ASSET="$geo_dir"
 	procd_set_param stderr 1
 	procd_close_instance
 

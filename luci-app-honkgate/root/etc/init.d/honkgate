@@ -136,8 +136,8 @@ wan_refresh() {
 
 fetch_geo_pair() {
 	local timeout="$1" base="$2" suffix="$3" rc1=0 rc2=0
-	uclient-fetch -T "$timeout" -O "$tmp_dir/geoip.dat$suffix" "$base/geoip-lite.dat$suffix" 2>"$tmp_dir/err1" & p1=$!
-	uclient-fetch -T "$timeout" -O "$tmp_dir/geosite.dat$suffix" "$base/geosite.dat$suffix" 2>"$tmp_dir/err2" & p2=$!
+	uclient-fetch -4 -T "$timeout" -O "$tmp_dir/geoip.dat$suffix" "$base/geoip-lite.dat$suffix" 2>"$tmp_dir/err1" & p1=$!
+	uclient-fetch -4 -T "$timeout" -O "$tmp_dir/geosite.dat$suffix" "$base/geosite.dat$suffix" 2>"$tmp_dir/err2" & p2=$!
 	wait "$p1" || rc1=$?; p1=
 	wait "$p2" || rc2=$?; p2=
 	[ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && return 0
